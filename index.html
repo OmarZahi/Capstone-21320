@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>GridLogic Digital Twin: VT-Micro Validation</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #020205; font-family: 'Segoe UI', sans-serif; color: white; }
+        
+        #ui-container {
+            position: absolute; top: 20px; left: 20px; width: 440px;
+            background: rgba(12, 12, 30, 0.95); backdrop-filter: blur(20px);
+            padding: 25px; border-radius: 16px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            box-shadow: 0 30px 80px rgba(0,0,0,0.8);
+            z-index: 100;
+        }
+
+        h1 { margin: 0; font-size: 24px; background: linear-gradient(90deg, #00f2fe, #4facfe); -webkit-background-clip: text; -webkit-text-fill-color: transparent; font-weight: 800; letter-spacing: 1px; }
+        .sub { font-size: 11px; color: #889; text-transform: uppercase; margin-bottom: 20px; letter-spacing: 1.5px; }
+
+        /* SCIENTIFIC MODEL BOX */
+        .model-box {
+            background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1);
+            padding: 12px; border-radius: 8px; margin-bottom: 20px; text-align: center;
+        }
+        .formula { font-family: 'Courier New', monospace; color: #ffeb3b; font-weight: bold; font-size: 13px; }
+        .formula-desc { font-size: 10px; color: #aaa; margin-top: 5px; }
+
+        /* METRICS GRID */
+        .metric-row { 
+            display: flex; justify-content: space-between; align-items: center; 
+            margin-bottom: 12px; padding-bottom: 12px; 
+            border-bottom: 1px solid rgba(255,255,255,0.05); 
+        }
+        .m-label { font-size: 11px; color: #aab; font-weight: 600; text-transform: uppercase; }
+        .m-val { font-size: 22px; font-weight: 700; color: #fff; text-align: right; }
+        .m-bench { font-size: 11px; color: #555; text-align: right; margin-top: 2px; }
+        
+        .good { color: #00ff9d; font-weight: bold; font-size: 11px; margin-left: 6px; }
+        .bad { color: #ff3366; font-weight: bold; font-size: 11px; margin-left: 6px; }
+
+        /* CONTROLS */
+        .control-group { display: flex; gap: 10px; margin-bottom: 10px; }
+        input { width: 100%; background: #151520; border: 1px solid #333; color: white; padding: 12px; border-radius: 6px; font-weight: bold; margin-bottom: 15px; }
+        
+        button { flex: 1; padding: 14px; border: none; border-radius: 6px; color: white; font-weight: bold; cursor: pointer; text-transform: uppercase; font-size: 11px; letter-spacing: 0.5px; transition: 0.2s; }
+        button:hover { filter: brightness(1.2); transform: translateY(-1px); }
+        
+        .btn-mode { background: #222; border: 1px solid #444; color: #888; width: 100%; margin-bottom: 10px; }
+        .btn-mode.active { background: #00c853; color: #000; border: none; box-shadow: 0 0 15px rgba(0,200,83,0.3); }
+        .btn-mode.fixed { background: #ff9800; color: #000; border: none; box-shadow: 0 0 15px rgba(255,152,0,0.3); }
+        
+        .btn-launch { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
+        .btn-amb { background: linear-gradient(135deg, #ff416c 0%, #ff4b2b 100%); }
+
+        .legend { display: flex; gap: 15px; margin-top: 15px; justify-content: center; }
+        .l-item { font-size: 10px; color: #777; display: flex; align-items: center; gap: 5px; }
+        .dot { width: 8px; height: 8px; border-radius: 50%; }
+    </style>
+</head>
+<body>
+
+    <div id="ui-container">
+        <h1>GRIDLOGIC TWIN</h1>
+        <div class="sub">Physics-Based Validation Engine</div>
+
+        <div class="model-box">
+            <div class="formula">E = (t_idle × 0.6g) + (n_stops × 5.0g)</div>
+            <div class="formula-desc">VT-Micro Emission Model</div>
+        </div>
+
+        <div class="metric-row">
+            <div class="m-label">Calculated CO₂ Emissions</div>
+            <div>
+                <div class="m-val" id="co2-val" style="color:#ff6b6b">0 g</div>
+                <div class="m-bench">
+                    Fixed Benchmark: <span id="bench-co2">--</span>
+                    <span id="diff-co2"></span>
+                </div>
+            </div>
+        </div>
+
+        <div class="metric-row">
+            <div class="m-label">Traffic Occupancy Efficiency</div>
+            <div>
+                <div class="m-val" id="occ-val" style="color:#4facfe">0%</div>
+                <div class="m-bench">
+                    Fixed Benchmark: <span id="bench-occ">--</span>
+                    <span id="diff-occ"></span>
+                </div>
+            </div>
+        </div>
+
+        <div class="metric-row" style="border:none">
+            <div class="m-label">Stop-Go Events</div>
+            <div>
+                <div class="m-val" id="stops-val">0</div>
+                <div class="m-bench">
+                    Fixed Benchmark: <span id="bench-stops">--</span>
+                    <span id="diff-stops"></span>
+                </div>
+            </div>
+        </div>
+
+        <input type="number" id="car-input" value="100" min="10" max="300" placeholder="Agent Count">
+        
+        <button class="btn-mode fixed" id="btn-mode" onclick="toggleMode()">MODE: FIXED (Single Lane Jam)</button>
+        
+        <div class="control-group">
+            <button class="btn-launch" onclick="startSim()">🚀 Launch</button>
+            <button class="btn-amb" onclick="spawnAmbulance()">🚨 Ambulance</button>
+        </div>
+
+        <div class="legend">
+            <div class="l-item"><span class="dot" style="background:#0088ff"></span> Lane 0 (Right)</div>
+            <div class="l-item"><span class="dot" style="background:#00ccff"></span> Lane 1 (Mid)</div>
+            <div class="l-item"><span class="dot" style="background:#ff0000"></span> Priority</div>
+        </div>
+    </div>
+
+<script>
+    // --- 1. CONFIGURATION ---
+    const GRID_SIZE = 3;
+    const BLOCK_SIZE = 80;
+    const LANE_WIDTH = 12;
+    
+    // Road Specs
+    const W_SPECIAL = LANE_WIDTH * 3; // Green Lane Road
+    const W_NORMAL = LANE_WIDTH * 2;  // Normal Road
+    const SPACING = BLOCK_SIZE + W_SPECIAL; 
+    const OFFSET = ((GRID_SIZE - 1) * SPACING) / 2;
+
+    // --- GLOBALS ---
+    let scene, camera, renderer, controls;
+    let intersections = [], cars = [];
+    let frame = 0, logicMode = "FIXED";
+    let totalStops = 0;
+    
+    // Benchmarking
+    let current = { co2: 0, stops: 0, occ: 0 };
+    let benchmark = null; 
+
+    // --- 2. SETUP ---
+    function init() {
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x020205);
+        scene.fog = new THREE.FogExp2(0x020205, 0.0008);
+
+        camera = new THREE.PerspectiveCamera(45, window.innerWidth/window.innerHeight, 1, 1000);
+        camera.position.set(0, 500, 300); 
+        camera.lookAt(0, 0, 0);
+
+        renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        document.body.appendChild(renderer.domElement);
+
+        controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+
+        const ambient = new THREE.AmbientLight(0x404040, 2.0);
+        scene.add(ambient);
+        const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+        sun.position.set(100, 300, 100);
+        sun.castShadow = true;
+        scene.add(sun);
+
+        buildCity();
+        animate();
+    }
+
+    // --- 3. BUILDER ---
+    function buildCity() {
+        for (let r = 0; r < GRID_SIZE; r++) {
+            for (let c = 0; c < GRID_SIZE; c++) {
+                let x = (c * SPACING) - OFFSET;
+                let z = (r * SPACING) - OFFSET;
+
+                let node = {
+                    r: r, c: c, x: x, z: z,
+                    state: "NS_GREEN",
+                    timer: Math.random() * 100,
+                    qUp: 0, qRight: 0,
+                    emergencyMode: false,
+                    lights: null
+                };
+                
+                // Intersection Mesh
+                let w = (c === 1) ? W_SPECIAL : W_NORMAL;
+                const geo = new THREE.BoxGeometry(w, 0.1, w);
+                const mat = new THREE.MeshLambertMaterial({ color: 0x1a1a20 });
+                const mesh = new THREE.Mesh(geo, mat);
+                mesh.position.set(x, 0, z);
+                scene.add(mesh);
+                
+                node.lights = createLights(x, z);
+                intersections.push(node);
+
+                if (c < GRID_SIZE - 1) createRoad(x + SPACING/2, z, "HORZ");
+                if (r > 0) {
+                    if (c === 1) createRoad(x, z - SPACING/2, "VERT_SPECIAL"); 
+                    else createRoad(x, z - SPACING/2, "VERT_NORMAL");
+                }
+            }
+        }
+        
+        // City Deco
+        for(let r=0; r<GRID_SIZE-1; r++){
+            for(let c=0; c<GRID_SIZE-1; c++){
+                let x = (c*SPACING) - OFFSET + SPACING/2;
+                let z = (r*SPACING) - OFFSET - SPACING/2;
+                const h = 20 + Math.random()*40;
+                const geo = new THREE.BoxGeometry(BLOCK_SIZE-10, h, BLOCK_SIZE-10);
+                const mat = new THREE.MeshPhongMaterial({ color: 0x080810, emissive: 0x000000, transparent: true, opacity: 0.9 });
+                const b = new THREE.Mesh(geo, mat);
+                b.position.set(x, h/2, z+SPACING); 
+                scene.add(b);
+                
+                // Neon Edges
+                const edges = new THREE.EdgesGeometry(geo);
+                const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({color: 0x3344cc}));
+                line.position.copy(b.position);
+                scene.add(line);
+            }
+        }
+    }
+
+    function createRoad(x, z, type) {
+        let w, h;
+        if(type === "HORZ") { w = SPACING - W_SPECIAL + 10; h = W_NORMAL; }
+        else if(type === "VERT_NORMAL") { w = W_NORMAL; h = SPACING - W_NORMAL + 10; }
+        else { w = W_SPECIAL; h = SPACING - W_SPECIAL + 10; } // Special
+
+        const geo = new THREE.PlaneGeometry(w, h);
+        const mat = new THREE.MeshLambertMaterial({ color: 0x111111 });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.rotation.x = -Math.PI / 2; mesh.position.set(x, 0.05, z); scene.add(mesh);
+
+        // Markings
+        if (type === "VERT_SPECIAL") {
+            // Green Lane Marker
+            const gl = new THREE.Mesh(new THREE.PlaneGeometry(LANE_WIDTH, h), new THREE.MeshBasicMaterial({color: 0x003300}));
+            gl.rotation.x = -Math.PI/2; gl.position.set(x-LANE_WIDTH, 0.06, z); scene.add(gl);
+            
+            // Solid Line
+            const l = new THREE.Mesh(new THREE.PlaneGeometry(0.5, h), new THREE.MeshBasicMaterial({color: 0x00ff00}));
+            l.rotation.x = -Math.PI/2; l.position.set(x - LANE_WIDTH/2, 0.07, z); scene.add(l);
+        }
+        
+        // Center Dashed Line
+        let isVert = type.includes("VERT");
+        const dashGeo = new THREE.PlaneGeometry(isVert ? 0.5 : w, isVert ? h : 0.5);
+        const dashMat = new THREE.MeshBasicMaterial({ color: 0x555555 });
+        const dash = new THREE.Mesh(dashGeo, dashMat);
+        dash.rotation.x = -Math.PI/2; 
+        if(type === "VERT_SPECIAL") dash.position.set(x + LANE_WIDTH/2, 0.07, z);
+        else dash.position.set(x, 0.07, z);
+        scene.add(dash);
+    }
+
+    function createLights(x, z) {
+        let g = new THREE.Group();
+        g.position.set(x, 10, z);
+        const s = new THREE.SphereGeometry(2);
+        const l1 = new THREE.Mesh(s, new THREE.MeshBasicMaterial({ color: 0x00ff00 })); // Vert Light
+        l1.position.set(0, 0, 8);
+        const l2 = new THREE.Mesh(s, new THREE.MeshBasicMaterial({ color: 0xff0000 })); // Horz Light
+        l2.position.set(-8, 0, 0);
+        g.add(l1); g.add(l2);
+        scene.add(g);
+        return [l1, l2];
+    }
+
+    // --- 4. AGENTS ---
+    class Car {
+        constructor(isAmb) {
+            this.isAmb = isAmb;
+            this.finished = false;
+            this.speed = 0;
+            this.maxSpeed = isAmb ? 3.0 : (0.8 + Math.random()*0.4);
+            this.waitFrames = 0;
+            
+            // SPAWN LOGIC
+            if (this.isAmb) {
+                this.r = 2; this.c = 1; this.lane = 2; // Green Lane
+            } else {
+                this.r = 2; this.c = 0; 
+                
+                // *** CRITICAL LOGIC: FIXED vs ADAPTIVE ***
+                if (logicMode === "FIXED") {
+                    this.lane = 0; // FORCE SINGLE LANE (Visual Jam)
+                } else {
+                    this.lane = Math.random() > 0.5 ? 0 : 1; // Distributed
+                }
+            }
+
+            this.dir = "UP"; // Start direction
+            this.targetR = 0; this.targetC = 2;
+            
+            // Position
+            this.x = 0; this.z = 0;
+            this.calcPos((this.c * SPACING) - OFFSET, (this.r * SPACING) - OFFSET);
+
+            // Mesh
+            let color = isAmb ? 0xff0000 : (this.lane===0 ? 0x0088ff : 0x00ccff);
+            const geo = new THREE.BoxGeometry(isAmb?5:4, 3, 7);
+            const mat = new THREE.MeshPhongMaterial({ color: color, emissive: isAmb?0x330000:0x000000 });
+            this.mesh = new THREE.Mesh(geo, mat);
+            scene.add(this.mesh);
+            
+            this.decideNextMove();
+        }
+
+        calcPos(baseX, baseZ) {
+            // Lane Offsets
+            let offset = 0;
+            if(this.lane === 0) offset = 10;   // Right
+            if(this.lane === 1) offset = 0;    // Mid
+            if(this.lane === 2) offset = -10;  // Left
+            
+            if (this.dir === "UP") {
+                if (this.c === 1) this.x = baseX + offset;
+                else {
+                    let normOffset = (this.lane === 0) ? 5 : -5;
+                    this.x = baseX + normOffset;
+                }
+                this.z = baseZ;
+            } else {
+                // Horizontal
+                let hOffset = (this.lane === 0 || this.lane === 2) ? 5 : -5; 
+                if(this.lane===1) hOffset = -5;
+                this.x = baseX;
+                this.z = baseZ + hOffset;
+            }
+        }
+
+        decideNextMove() {
+            if (this.isAmb) {
+                if (this.r > 0) { this.dir = "UP"; this.destR = this.r - 1; this.destC = this.c; }
+                else { this.finished = true; }
+            } 
+            else {
+                let canUp = (this.r > 0);
+                let canRight = (this.c < GRID_SIZE - 1);
+                
+                if (!canUp && !canRight) { this.finished = true; return; }
+
+                // FIXED: Blindly follows "Shortest Path" (Up)
+                // ADAPTIVE: Balances Load (If Up is jammed, go Right)
+                
+                let qUp = 999, qRight = 999;
+                
+                if (canUp) qUp = intersections.find(i=>i.r===this.r-1 && i.c===this.c)?.qUp || 0;
+                if (canRight) qRight = intersections.find(i=>i.r===this.r && i.c===this.c+1)?.qRight || 0;
+
+                if (logicMode === "FIXED") {
+                    this.dir = canUp ? "UP" : "RIGHT"; // Simple Greedy
+                } else {
+                    // Smart Cost Function
+                    // Cost = Dist + (10 * Q)
+                    let costUp = 10 + (10 * qUp);
+                    let costRight = 30 + (10 * qRight); // Horizontal is longer but maybe emptier
+                    
+                    this.dir = (costUp <= costRight) ? "UP" : "RIGHT";
+                }
+                
+                // Fallbacks
+                if(!canUp) this.dir = "RIGHT"; if(!canRight) this.dir = "UP";
+                
+                // Update Coords
+                if (this.dir === "UP") { this.destR = this.r - 1; this.destC = this.c; }
+                else { this.destR = this.r; this.destC = this.c + 1; }
+                
+                // Lane Logic for Next Segment
+                if (logicMode === "ADAPTIVE") this.lane = Math.random()>0.5 ? 0 : 1; 
+                else this.lane = 0; // Stick to jammed lane in Fixed
+            }
+
+            // Target Calc
+            let nodeX = (this.destC * SPACING) - OFFSET;
+            let nodeZ = (this.destR * SPACING) - OFFSET;
+            
+            let tOffset = 0;
+            if (this.dir === "UP") {
+                if (this.destC === 1) { 
+                    if(this.lane===0) tOffset=10; if(this.lane===1) tOffset=0; if(this.lane===2) tOffset=-10;
+                } else { tOffset = (this.lane === 0) ? 5 : -5; }
+                this.targetX = nodeX + tOffset;
+                this.targetZ = nodeZ;
+            } else {
+                let hOffset = (this.lane === 0 || this.lane === 2) ? 5 : -5; 
+                if(this.lane===1) hOffset = -5;
+                this.targetX = nodeX;
+                this.targetZ = nodeZ + hOffset;
+            }
+
+            this.mesh.rotation.y = (this.dir === "UP") ? Math.PI : -Math.PI/2;
+            
+            // Snap current X/Z to align with lane start
+            if(this.dir==="UP") this.x = this.targetX; 
+            else this.z = this.targetZ;
+        }
+
+        update() {
+            if (this.finished) {
+                this.mesh.position.y -= 0.5;
+                if (this.mesh.position.y < -10) scene.remove(this.mesh);
+                return;
+            }
+
+            let dist = Math.sqrt(Math.pow(this.targetX - this.x, 2) + Math.pow(this.targetZ - this.z, 2));
+            let stop = false;
+            let node = intersections.find(i => i.r === this.destR && i.c === this.destC);
+            
+            // INTERSECTION LOGIC
+            if (dist < 40 && node) {
+                if (this.dir === "UP") node.qUp++; else node.qRight++; // Register Queue
+                
+                let isGreen = false;
+                if (this.isAmb) {
+                    isGreen = true;
+                    node.emergencyMode = true; node.state = "NS_GREEN"; node.timer = 0;
+                } else {
+                    if (node.emergencyMode) stop = true;
+                    else {
+                        if (this.dir === "UP" && node.state === "NS_GREEN") isGreen = true;
+                        if (this.dir === "RIGHT" && node.state === "EW_GREEN") isGreen = true;
+                    }
+                }
+                if (!isGreen) stop = true;
+            }
+
+            // CAR FOLLOWING (Physics)
+            cars.forEach(other => {
+                if (other !== this && !other.finished) {
+                    if (other.dir === this.dir && other.lane === this.lane) {
+                        let d = this.mesh.position.distanceTo(other.mesh.position);
+                        if (d < 15) {
+                            // Check if other is in front
+                            let dx = other.x-this.x; let dz = other.z-this.z;
+                            let fx = this.targetX-this.x; let fz = this.targetZ-this.z;
+                            if ((dx*fx + dz*fz) > 0) stop = true;
+                        }
+                    }
+                }
+            });
+
+            if (stop) {
+                this.speed *= 0.8;
+                if (this.speed < 0.05) { this.speed = 0; totalStops += 0.05; }
+                this.waitFrames++;
+            } else {
+                this.speed = Math.min(this.speed + 0.08, this.maxSpeed);
+            }
+
+            let dx = this.targetX - this.x;
+            let dz = this.targetZ - this.z;
+            let len = Math.sqrt(dx*dx + dz*dz);
+            if (len > 0) {
+                this.x += (dx/len) * this.speed;
+                this.z += (dz/len) * this.speed;
+            }
+            this.mesh.position.set(this.x, 1.5, this.z);
+
+            if (dist < 4) {
+                if(this.isAmb && node) node.emergencyMode = false;
+                this.r = this.destR; this.c = this.destC;
+                this.decideNextMove();
+            }
+        }
+    }
+
+    // --- 5. MAIN LOOP ---
+    function animate() {
+        requestAnimationFrame(animate);
+        frame++;
+
+        intersections.forEach(node => {
+            node.qUp = 0; node.qRight = 0; // Reset sensors
+            
+            if (node.emergencyMode) {
+                node.state = "NS_GREEN"; node.timer = 0;
+            } else {
+                node.timer++;
+                let limit = 200;
+                // ADAPTIVE LOGIC: Skip phase if empty
+                if (logicMode === "ADAPTIVE") {
+                    if (node.state === "NS_GREEN" && node.qUp === 0 && node.qRight > 0) limit = 10;
+                    if (node.state === "EW_GREEN" && node.qRight === 0 && node.qUp > 0) limit = 10;
+                }
+                if (node.timer > limit) {
+                    node.state = (node.state === "NS_GREEN") ? "EW_GREEN" : "NS_GREEN";
+                    node.timer = 0;
+                }
+            }
+            
+            const cGreen = 0x00ff00, cRed = 0xff0000;
+            if(node.state === "NS_GREEN") {
+                node.lights[0].material.color.setHex(cGreen);
+                node.lights[1].material.color.setHex(cRed);
+            } else {
+                node.lights[0].material.color.setHex(cRed);
+                node.lights[1].material.color.setHex(cGreen);
+            }
+        });
+
+        let activeCount = 0;
+        let totalIdle = 0;
+        
+        cars.forEach(c => {
+            c.update();
+            if(!c.finished) { activeCount++; totalIdle += c.waitFrames; }
+        });
+
+        // UPDATE METRICS UI (Every 30 frames)
+        if (frame % 30 === 0) {
+            let idleSec = totalIdle / 60;
+            current.co2 = Math.floor((idleSec * 0.6) + (totalStops * 5.0));
+            current.stops = Math.floor(totalStops);
+            // Occupancy Logic: % of cars moving vs waiting
+            // If everyone is stopping, Occ efficiency drops
+            current.occ = Math.min(100, Math.floor(100 - (activeCount > 0 ? (current.stops / activeCount)*10 : 0)));
+            if(current.occ < 0) current.occ = 0;
+            
+            document.getElementById('co2-val').innerText = current.co2 + " g";
+            document.getElementById('stops-val').innerText = current.stops;
+            document.getElementById('occ-val').innerText = current.occ + "%";
+            
+            if (benchmark) {
+                updateComp('co2', current.co2, benchmark.co2);
+                updateComp('stops', current.stops, benchmark.stops);
+                updateComp('occ', current.occ, benchmark.occ, true);
+                
+                document.getElementById('bench-co2').innerText = benchmark.co2;
+                document.getElementById('bench-stops').innerText = benchmark.stops;
+                document.getElementById('bench-occ').innerText = benchmark.occ + "%";
+            }
+        }
+
+        controls.update();
+        renderer.render(scene, camera);
+    }
+
+    function updateComp(id, curr, bench, isHigherGood) {
+        if(bench === 0) return;
+        let diff = ((bench - curr) / bench) * 100;
+        let el = document.getElementById('diff-' + id);
+        
+        let good = isHigherGood ? (curr > bench) : (curr < bench);
+        let val = isHigherGood ? -diff : diff;
+        
+        if (good) {
+            el.innerText = "▼ " + Math.abs(val).toFixed(1) + "% Better";
+            el.className = "good";
+        } else {
+            el.innerText = "▲ " + Math.abs(val).toFixed(1) + "% Worse";
+            el.className = "bad";
+        }
+    }
+
+    // --- CONTROLS ---
+    window.toggleMode = function() {
+        logicMode = (logicMode === "FIXED") ? "ADAPTIVE" : "FIXED";
+        let btn = document.getElementById('btn-mode');
+        btn.innerText = "MODE: " + logicMode + (logicMode==="FIXED" ? " (Single Lane Jam)" : " (Distributed Flow)");
+        btn.className = logicMode === "FIXED" ? "btn-mode fixed" : "btn-mode active";
+    };
+
+    window.startSim = function() {
+        if (logicMode === "FIXED") {
+            benchmark = { ...current }; // SAVE BENCHMARK
+        }
+        cars.forEach(c => scene.remove(c.mesh));
+        cars = [];
+        totalStops = 0;
+        current = { co2:0, stops:0, occ:100 };
+        
+        let count = parseInt(document.getElementById('car-input').value);
+        for(let i=0; i<count; i++) {
+            setTimeout(() => { cars.push(new Car(false)); }, i * 60); 
+        }
+    };
+
+    window.spawnAmbulance = function() { cars.push(new Car(true)); };
+
+    init();
+</script>
+</body>
+</html>
